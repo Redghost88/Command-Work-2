@@ -23,7 +23,7 @@ DEFAULT_USER_DATA = {
     }
 }
 
-# Активный аккаунт: "1", "2" или "3"
+# Активный аккаунт: "1", "2", "3" и т.д.
 active_account = "1"
 
 
@@ -170,6 +170,43 @@ def render_chat_screen(current_user, participants):
         print()
 
 
+def add_account():
+    """Создает новый аккаунт в data/user_data.json с проверкой уникальности ника."""
+    data = load_user_data()
+    users_map = get_all_users_map()
+
+    new_nickname = questionary.text(
+        "Введите никнейм для нового аккаунта:"
+    ).ask()
+    clear_console()
+
+    if not new_nickname or not new_nickname.strip():
+        print("Создание аккаунта отменено.\n")
+        return
+
+    new_nickname = new_nickname.strip()
+
+    if new_nickname in users_map:
+        print(f"Ошибка: никнейм '{new_nickname}' уже занят!\n")
+        return
+
+    if "," in new_nickname or new_nickname.startswith("/"):
+        print("Ошибка: нельзя использовать запятую или '/'.\n")
+        return
+
+    # Генерируем следующий свободный числовой ID (в виде строки)
+    existing_ids = [int(k) for k in data.keys() if k.isdigit()]
+    next_id = str(max(existing_ids, default=0) + 1)
+
+    data[next_id] = {
+        "nickname": new_nickname,
+        "chats": []
+    }
+    save_user_data(data)
+
+    print(f"Аккаунт '{new_nickname}' успешно создан!\n")
+
+
 def change_nickname():
     """Смена никнейма активного аккаунта в user_data.json и истории."""
     data = load_user_data()
@@ -275,7 +312,8 @@ def settings_menu():
             "Настройки:",
             choices=[
                 questionary.Choice(title=switch_label, value=1),
-                questionary.Choice(title="Сменить никнейм", value=2),
+                questionary.Choice(title="Создать аккаунт", value=2),
+                questionary.Choice(title="Сменить никнейм", value=3),
                 questionary.Choice(title="Назад", value=0),
             ]
         ).ask()
@@ -285,6 +323,8 @@ def settings_menu():
         if choice == 1:
             switch_account_menu()
         elif choice == 2:
+            add_account()
+        elif choice == 3:
             change_nickname()
         elif choice == 0 or choice is None:
             break
