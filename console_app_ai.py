@@ -16,7 +16,7 @@ account3_chats = []
 active_account = 1
 
 # Папка для хранения истории переписок
-HISTORY_DIR = "chats_history"
+HISTORY_DIR = "data/chats_history"
 
 
 def clear_console():
@@ -106,6 +106,34 @@ def save_message(participants, sender, text):
         json.dump(history, file, ensure_ascii=False, indent=4)
 
 
+def update_history_sender(filepath, old_nick, new_nick):
+    """Заменяет отправителя в истории и добавляет старый ник в скобках."""
+    if not os.path.exists(filepath):
+        return
+    try:
+        with open(filepath, "r", encoding="utf-8") as file:
+            history = json.load(file)
+    except (json.JSONDecodeError, IOError):
+        return
+
+    changed = False
+    prefix = f"{old_nick} ("
+
+    for msg in history:
+        sender = msg.get("sender", "")
+        if sender == old_nick:
+            msg["sender"] = f"{new_nick} ({old_nick})"
+            changed = True
+        elif sender.startswith(prefix) and sender.endswith(")"):
+            initial_nick = sender[len(prefix):-1]
+            msg["sender"] = f"{new_nick} ({initial_nick})"
+            changed = True
+
+    if changed:
+        with open(filepath, "w", encoding="utf-8") as file:
+            json.dump(history, file, ensure_ascii=False, indent=4)
+
+
 def render_chat_screen(current_user, participants):
     """Очищает консоль и отрисовывает шапку чата + историю."""
     clear_console()
@@ -122,7 +150,7 @@ def render_chat_screen(current_user, participants):
 
 
 def change_nickname():
-    """Смена никнейма активного аккаунта с обновлением чатов."""
+    """Смена никнейма активного аккаунта с обновлением чатов и истории."""
     old_nickname, _ = get_current_user()
     users_map = get_all_users_map()
 
@@ -155,6 +183,8 @@ def change_nickname():
     else:
         info_list.append(new_nickname)
 
+    processed_files = set()
+
     for acc_num in (1, 2, 3):
         chats_list = get_chats_by_account(acc_num)
         for i, participants in enumerate(chats_list):
@@ -169,6 +199,17 @@ def change_nickname():
 
                 if os.path.exists(old_path) and old_path != new_path:
                     os.replace(old_path, new_path)
+
+                if new_path not in processed_files:
+                    update_history_sender(new_path, old_nickname, new_nickname)
+                    processed_files.add(new_path)
+
+    if os.path.exists(HISTORY_DIR):
+        for fname in os.listdir(HISTORY_DIR):
+            if fname.endswith(".json"):
+                fpath = os.path.join(HISTORY_DIR, fname)
+                if fpath not in processed_files:
+                    update_history_sender(fpath, old_nickname, new_nickname)
 
     print(f"Никнейм успешно изменен на '{new_nickname}'!\n")
 
