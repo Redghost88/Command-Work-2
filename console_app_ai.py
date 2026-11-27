@@ -8,7 +8,6 @@ account2_info = ["test_user"]
 account3_info = ["test_user2"]
 
 # Списки активных чатов для каждого аккаунта
-# Элемент списка — это отсортированный список участников чата, например: ["admin", "test_user"]
 account1_chats = []
 account2_chats = []
 account3_chats = []
@@ -24,15 +23,22 @@ def clear_console():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 
+def get_account_info_list(account_num):
+    """Возвращает список данных (accountX_info) по номеру аккаунта."""
+    if account_num == 1:
+        return account1_info
+    elif account_num == 2:
+        return account2_info
+    return account3_info
+
+
 def get_account_name(account_num):
     """Безопасно возвращает строку-никнейм по номеру аккаунта."""
-    mapping = {
-        1: (account1_info, "admin"),
-        2: (account2_info, "test_user"),
-        3: (account3_info, "test_user2"),
-    }
-    info_list, default_name = mapping.get(account_num, ([], "unknown"))
-    return str(info_list[0]) if len(info_list) > 0 else default_name
+    defaults = {1: "admin", 2: "test_user", 3: "test_user2"}
+    info_list = get_account_info_list(account_num)
+    if len(info_list) > 0:
+        return str(info_list[0])
+    return defaults.get(account_num, "unknown")
 
 
 def get_chats_by_account(account_num):
@@ -45,7 +51,7 @@ def get_chats_by_account(account_num):
 
 
 def get_all_users_map():
-    """Возвращает словарь {никнейм: номер_аккаунта} для всех существующих пользователей."""
+    """Возвращает словарь {никнейм: номер_аккаунта}."""
     return {
         get_account_name(1): 1,
         get_account_name(2): 2,
@@ -55,7 +61,9 @@ def get_all_users_map():
 
 def get_current_user():
     """Возвращает никнейм и список чатов активного пользователя."""
-    return get_account_name(active_account), get_chats_by_account(active_account)
+    name = get_account_name(active_account)
+    chats = get_chats_by_account(active_account)
+    return name, chats
 
 
 def format_chat_title(participants, current_user):
@@ -99,10 +107,10 @@ def save_message(participants, sender, text):
 
 
 def render_chat_screen(current_user, participants):
-    """Очищает консоль и отрисовывает шапку чата + всю историю сообщений."""
+    """Очищает консоль и отрисовывает шапку чата + историю."""
     clear_console()
     title = format_chat_title(participants, current_user)
-    print(f"--- {title} (введите /exit для выхода) ---\n")
+    print(f"--- {title} (/exit для выхода) ---\n")
 
     history = load_chat_history(participants)
     if not history:
@@ -111,6 +119,58 @@ def render_chat_screen(current_user, participants):
         for msg in history:
             print(f"{msg['sender']}: {msg['text']}")
         print()
+
+
+def change_nickname():
+    """Смена никнейма активного аккаунта с обновлением чатов."""
+    old_nickname, _ = get_current_user()
+    users_map = get_all_users_map()
+
+    new_nickname = questionary.text(
+        f"Новый никнейм (сейчас: {old_nickname}):"
+    ).ask()
+    clear_console()
+
+    if not new_nickname or not new_nickname.strip():
+        print("Смена никнейма отменена.\n")
+        return
+
+    new_nickname = new_nickname.strip()
+
+    if new_nickname == old_nickname:
+        print("Новый никнейм совпадает с текущим.\n")
+        return
+
+    if new_nickname in users_map:
+        print(f"Ошибка: никнейм '{new_nickname}' уже занят!\n")
+        return
+
+    if "," in new_nickname or new_nickname.startswith("/"):
+        print("Ошибка: нельзя использовать запятую или '/'.\n")
+        return
+
+    info_list = get_account_info_list(active_account)
+    if info_list:
+        info_list[0] = new_nickname
+    else:
+        info_list.append(new_nickname)
+
+    for acc_num in (1, 2, 3):
+        chats_list = get_chats_by_account(acc_num)
+        for i, participants in enumerate(chats_list):
+            if old_nickname in participants:
+                old_path = get_chat_filepath(participants)
+                updated = sorted([
+                    new_nickname if m == old_nickname else m
+                    for m in participants
+                ])
+                chats_list[i] = updated
+                new_path = get_chat_filepath(updated)
+
+                if os.path.exists(old_path) and old_path != new_path:
+                    os.replace(old_path, new_path)
+
+    print(f"Никнейм успешно изменен на '{new_nickname}'!\n")
 
 
 def switch_account_menu():
@@ -132,17 +192,19 @@ def switch_account_menu():
     if choice in (1, 2, 3):
         active_account = choice
         current_name, _ = get_current_user()
-        print(f"Вы переключились на аккаунт: {current_name}\n")
+        print(f"Вы переключились на: {current_name}\n")
 
 
 def settings_menu():
     while True:
-        current_nickname, _ = get_current_user()
+        current_nick, _ = get_current_user()
+        switch_label = f"Сменить аккаунт (сейчас: {current_nick})"
 
         choice = questionary.select(
             "Настройки:",
             choices=[
-                questionary.Choice(title=f"Сменить аккаунт (сейчас: {current_nickname})", value=1),
+                questionary.Choice(title=switch_label, value=1),
+                questionary.Choice(title="Сменить никнейм", value=2),
                 questionary.Choice(title="Назад", value=0),
             ]
         ).ask()
@@ -151,6 +213,8 @@ def settings_menu():
 
         if choice == 1:
             switch_account_menu()
+        elif choice == 2:
+            change_nickname()
         elif choice == 0 or choice is None:
             break
 
@@ -184,14 +248,13 @@ def add_chat():
     users_map = get_all_users_map()
 
     entered_text = questionary.text(
-        "Введите никнейм пользователя (или несколько через запятую для группы):"
+        "Введите ник (или несколько через запятую):"
     ).ask()
     clear_console()
 
     if not entered_text:
         return
 
-    # Разбиваем ввод по запятым и убираем лишние пробелы и дубликаты
     entered_names = list(dict.fromkeys(
         name.strip() for name in entered_text.split(",") if name.strip()
     ))
@@ -200,7 +263,6 @@ def add_chat():
         print("Ошибка: пустой ввод!\n")
         return
 
-    # Проверяем, что все введенные пользователи существуют и среди них нет самого себя
     for name in entered_names:
         if name not in users_map:
             print(f"Ошибка: пользователь '{name}' не найден!\n")
@@ -209,14 +271,12 @@ def add_chat():
             print("Ошибка: нельзя добавить самого себя!\n")
             return
 
-    # Формируем единый отсортированный список участников чата
     participants = sorted([current_nickname] + entered_names)
 
     if participants in current_chats:
         print("Такой чат уже существует!\n")
         return
 
-    # Добавляем чат каждому из участников (если введено >= 2 собеседников, это групповой чат)
     for member_name in participants:
         member_acc_num = users_map[member_name]
         member_chats = get_chats_by_account(member_acc_num)
@@ -224,9 +284,10 @@ def add_chat():
             member_chats.append(participants)
 
     if len(entered_names) >= 2:
-        print(f"Групповой чат с {', '.join(entered_names)} успешно создан!\n")
+        names_str = ", ".join(entered_names)
+        print(f"Групповой чат с {names_str} создан!\n")
     else:
-        print(f"Чат с пользователем '{entered_names[0]}' успешно добавлен!\n")
+        print(f"Чат с '{entered_names[0]}' добавлен!\n")
 
 
 def chat(participants):
@@ -250,7 +311,10 @@ def chats_menu():
         current_user, current_chats = get_current_user()
 
         choices = [
-            questionary.Choice(title=format_chat_title(participants, current_user), value=index)
+            questionary.Choice(
+                title=format_chat_title(participants, current_user),
+                value=index
+            )
             for index, participants in enumerate(current_chats, start=1)
         ]
         choices.append(questionary.Choice(title="+ Добавить чат", value=-1))
