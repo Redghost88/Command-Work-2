@@ -2,68 +2,89 @@ import os
 import json
 import questionary
 
-# Данные аккаунтов (0-й элемент — никнейм)
-account1_info = ["admin"]
-account2_info = ["test_user"]
-account3_info = ["test_user2"]
+# Пути к директориям и файлам данных
+DATA_DIR = "data"
+USER_DATA_FILE = os.path.join(DATA_DIR, "user_data.json")
+HISTORY_DIR = os.path.join(DATA_DIR, "chats_history")
 
-# Списки активных чатов для каждого аккаунта
-account1_chats = []
-account2_chats = []
-account3_chats = []
+# Начальные данные по умолчанию (используются при первом запуске)
+DEFAULT_USER_DATA = {
+    "1": {
+        "nickname": "admin",
+        "chats": []
+    },
+    "2": {
+        "nickname": "test_user",
+        "chats": []
+    },
+    "3": {
+        "nickname": "test_user2",
+        "chats": []
+    }
+}
 
-# Активный аккаунт: 1, 2 или 3
-active_account = 1
-
-# Папка для хранения истории переписок
-HISTORY_DIR = "data/chats_history"
+# Активный аккаунт: "1", "2" или "3"
+active_account = "1"
 
 
 def clear_console():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 
-def get_account_info_list(account_num):
-    """Возвращает список данных (accountX_info) по номеру аккаунта."""
-    if account_num == 1:
-        return account1_info
-    elif account_num == 2:
-        return account2_info
-    return account3_info
+def init_storage():
+    """Создает необходимые папки и user_data.json, если их еще нет."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(HISTORY_DIR, exist_ok=True)
+    if not os.path.exists(USER_DATA_FILE):
+        save_user_data(DEFAULT_USER_DATA)
 
 
-def get_account_name(account_num):
-    """Безопасно возвращает строку-никнейм по номеру аккаунта."""
-    defaults = {1: "admin", 2: "test_user", 3: "test_user2"}
-    info_list = get_account_info_list(account_num)
-    if len(info_list) > 0:
-        return str(info_list[0])
-    return defaults.get(account_num, "unknown")
+def load_user_data():
+    """Загружает данные всех пользователей из data/user_data.json."""
+    init_storage()
+    try:
+        with open(USER_DATA_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+            if isinstance(data, dict) and data:
+                return data
+    except (json.JSONDecodeError, IOError):
+        pass
+    return json.loads(json.dumps(DEFAULT_USER_DATA))
 
 
-def get_chats_by_account(account_num):
-    """Возвращает список чатов по номеру аккаунта."""
-    if account_num == 1:
-        return account1_chats
-    elif account_num == 2:
-        return account2_chats
-    return account3_chats
+def save_user_data(data):
+    """Сохраняет данные всех пользователей в data/user_data.json."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(USER_DATA_FILE, "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=4)
+
+
+def get_account_name(account_id):
+    """Возвращает никнейм пользователя по его строковому ID."""
+    data = load_user_data()
+    acc_key = str(account_id)
+    if acc_key in data:
+        return str(data[acc_key].get("nickname", "unknown"))
+    return "unknown"
 
 
 def get_all_users_map():
-    """Возвращает словарь {никнейм: номер_аккаунта}."""
+    """Возвращает словарь {никнейм: account_id} для всех пользователей."""
+    data = load_user_data()
     return {
-        get_account_name(1): 1,
-        get_account_name(2): 2,
-        get_account_name(3): 3,
+        str(info.get("nickname")): acc_id
+        for acc_id, info in data.items()
+        if info.get("nickname")
     }
 
 
 def get_current_user():
     """Возвращает никнейм и список чатов активного пользователя."""
-    name = get_account_name(active_account)
-    chats = get_chats_by_account(active_account)
-    return name, chats
+    data = load_user_data()
+    acc_info = data.get(str(active_account), {})
+    nickname = str(acc_info.get("nickname", "unknown"))
+    chats = acc_info.get("chats", [])
+    return nickname, chats
 
 
 def format_chat_title(participants, current_user):
@@ -75,7 +96,7 @@ def format_chat_title(participants, current_user):
 
 
 def get_chat_filepath(participants):
-    """Формирует единое имя JSON-файла для диалога или группы."""
+    """Формирует путь к JSON-файлу диалога в data/chats_history."""
     os.makedirs(HISTORY_DIR, exist_ok=True)
     sorted_users = sorted(participants)
     filename = f"{'_'.join(sorted_users)}.json"
@@ -150,8 +171,10 @@ def render_chat_screen(current_user, participants):
 
 
 def change_nickname():
-    """Смена никнейма активного аккаунта с обновлением чатов и истории."""
-    old_nickname, _ = get_current_user()
+    """Смена никнейма активного аккаунта в user_data.json и истории."""
+    data = load_user_data()
+    acc_key = str(active_account)
+    old_nickname = str(data[acc_key].get("nickname", "unknown"))
     users_map = get_all_users_map()
 
     new_nickname = questionary.text(
@@ -177,16 +200,14 @@ def change_nickname():
         print("Ошибка: нельзя использовать запятую или '/'.\n")
         return
 
-    info_list = get_account_info_list(active_account)
-    if info_list:
-        info_list[0] = new_nickname
-    else:
-        info_list.append(new_nickname)
+    # 1. Обновляем никнейм текущего аккаунта
+    data[acc_key]["nickname"] = new_nickname
 
+    # 2. Обновляем никнейм в списках чатов всех аккаунтов и переименовываем файлы
     processed_files = set()
 
-    for acc_num in (1, 2, 3):
-        chats_list = get_chats_by_account(acc_num)
+    for user_id, user_info in data.items():
+        chats_list = user_info.get("chats", [])
         for i, participants in enumerate(chats_list):
             if old_nickname in participants:
                 old_path = get_chat_filepath(participants)
@@ -204,6 +225,10 @@ def change_nickname():
                     update_history_sender(new_path, old_nickname, new_nickname)
                     processed_files.add(new_path)
 
+    # Сохраняем обновленные данные пользователей в data/user_data.json
+    save_user_data(data)
+
+    # 3. Проверяем остальные JSON-файлы в data/chats_history
     if os.path.exists(HISTORY_DIR):
         for fname in os.listdir(HISTORY_DIR):
             if fname.endswith(".json"):
@@ -215,23 +240,28 @@ def change_nickname():
 
 
 def switch_account_menu():
-    """Меню выбора доступного аккаунта."""
+    """Меню выбора доступного аккаунта из user_data.json."""
     global active_account
+    data = load_user_data()
+
+    choices = [
+        questionary.Choice(
+            title=str(info.get("nickname", acc_id)),
+            value=acc_id
+        )
+        for acc_id, info in data.items()
+    ]
+    choices.append(questionary.Choice(title="Назад", value=None))
 
     choice = questionary.select(
         "Выберите аккаунт:",
-        choices=[
-            questionary.Choice(title=get_account_name(1), value=1),
-            questionary.Choice(title=get_account_name(2), value=2),
-            questionary.Choice(title=get_account_name(3), value=3),
-            questionary.Choice(title="Назад", value=0),
-        ]
+        choices=choices
     ).ask()
 
     clear_console()
 
-    if choice in (1, 2, 3):
-        active_account = choice
+    if choice is not None and str(choice) in data:
+        active_account = str(choice)
         current_name, _ = get_current_user()
         print(f"Вы переключились на: {current_name}\n")
 
@@ -285,6 +315,7 @@ def main_menu():
 
 
 def add_chat():
+    data = load_user_data()
     current_nickname, current_chats = get_current_user()
     users_map = get_all_users_map()
 
@@ -319,10 +350,12 @@ def add_chat():
         return
 
     for member_name in participants:
-        member_acc_num = users_map[member_name]
-        member_chats = get_chats_by_account(member_acc_num)
+        member_id = users_map[member_name]
+        member_chats = data[member_id].setdefault("chats", [])
         if participants not in member_chats:
             member_chats.append(participants)
+
+    save_user_data(data)
 
     if len(entered_names) >= 2:
         names_str = ", ".join(entered_names)
@@ -380,6 +413,7 @@ def chats_menu():
 
 
 def main():
+    init_storage()
     main_menu()
 
 
