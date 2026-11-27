@@ -5,12 +5,15 @@ import questionary
 # Данные аккаунтов (0-й элемент — никнейм)
 account1_info = ["admin"]
 account2_info = ["test_user"]
+account3_info = ["test_user2"]
 
 # Списки активных чатов для каждого аккаунта
+# Элемент списка — это отсортированный список участников чата, например: ["admin", "test_user"]
 account1_chats = []
 account2_chats = []
+account3_chats = []
 
-# Активный аккаунт: 1 — первый пользователь, 2 — второй пользователь
+# Активный аккаунт: 1, 2 или 3
 active_account = 1
 
 # Папка для хранения истории переписок
@@ -23,29 +26,57 @@ def clear_console():
 
 def get_account_name(account_num):
     """Безопасно возвращает строку-никнейм по номеру аккаунта."""
+    mapping = {
+        1: (account1_info, "admin"),
+        2: (account2_info, "test_user"),
+        3: (account3_info, "test_user2"),
+    }
+    info_list, default_name = mapping.get(account_num, ([], "unknown"))
+    return str(info_list[0]) if len(info_list) > 0 else default_name
+
+
+def get_chats_by_account(account_num):
+    """Возвращает список чатов по номеру аккаунта."""
     if account_num == 1:
-        return str(account1_info[0]) if len(account1_info) > 0 else "admin"
-    return str(account2_info[0]) if len(account2_info) > 0 else "test_user"
+        return account1_chats
+    elif account_num == 2:
+        return account2_chats
+    return account3_chats
+
+
+def get_all_users_map():
+    """Возвращает словарь {никнейм: номер_аккаунта} для всех существующих пользователей."""
+    return {
+        get_account_name(1): 1,
+        get_account_name(2): 2,
+        get_account_name(3): 3,
+    }
 
 
 def get_current_user():
     """Возвращает никнейм и список чатов активного пользователя."""
-    nickname = get_account_name(active_account)
-    chats = account1_chats if active_account == 1 else account2_chats
-    return nickname, chats
+    return get_account_name(active_account), get_chats_by_account(active_account)
 
 
-def get_chat_filepath(user1, user2):
-    """Формирует единое имя JSON-файла для диалога двух пользователей."""
+def format_chat_title(participants, current_user):
+    """Формирует название чата для отображения в меню."""
+    others = [user for user in participants if user != current_user]
+    if len(participants) > 2:
+        return f"Группа: {', '.join(others)}"
+    return others[0] if others else current_user
+
+
+def get_chat_filepath(participants):
+    """Формирует единое имя JSON-файла для диалога или группы."""
     os.makedirs(HISTORY_DIR, exist_ok=True)
-    participants = sorted([user1, user2])
-    filename = f"{participants[0]}_{participants[1]}.json"
+    sorted_users = sorted(participants)
+    filename = f"{'_'.join(sorted_users)}.json"
     return os.path.join(HISTORY_DIR, filename)
 
 
-def load_chat_history(user1, user2):
+def load_chat_history(participants):
     """Загружает историю сообщений из JSON-файла."""
-    filepath = get_chat_filepath(user1, user2)
+    filepath = get_chat_filepath(participants)
     if not os.path.exists(filepath):
         return []
     try:
@@ -55,10 +86,10 @@ def load_chat_history(user1, user2):
         return []
 
 
-def save_message(user1, user2, sender, text):
+def save_message(participants, sender, text):
     """Добавляет новое сообщение в JSON-файл переписки."""
-    filepath = get_chat_filepath(user1, user2)
-    history = load_chat_history(user1, user2)
+    filepath = get_chat_filepath(participants)
+    history = load_chat_history(participants)
     history.append({
         "sender": sender,
         "text": text
@@ -67,12 +98,13 @@ def save_message(user1, user2, sender, text):
         json.dump(history, file, ensure_ascii=False, indent=4)
 
 
-def render_chat_screen(current_user, partner_user):
+def render_chat_screen(current_user, participants):
     """Очищает консоль и отрисовывает шапку чата + всю историю сообщений."""
     clear_console()
-    print(f"--- Чат с {partner_user} (введите /exit для выхода) ---\n")
+    title = format_chat_title(participants, current_user)
+    print(f"--- {title} (введите /exit для выхода) ---\n")
 
-    history = load_chat_history(current_user, partner_user)
+    history = load_chat_history(participants)
     if not history:
         print("Сообщений пока нет. Напишите первым!\n")
     else:
@@ -84,21 +116,20 @@ def render_chat_screen(current_user, partner_user):
 def switch_account_menu():
     """Меню выбора доступного аккаунта."""
     global active_account
-    acc1_name = get_account_name(1)
-    acc2_name = get_account_name(2)
 
     choice = questionary.select(
         "Выберите аккаунт:",
         choices=[
-            questionary.Choice(title=acc1_name, value=1),
-            questionary.Choice(title=acc2_name, value=2),
+            questionary.Choice(title=get_account_name(1), value=1),
+            questionary.Choice(title=get_account_name(2), value=2),
+            questionary.Choice(title=get_account_name(3), value=3),
             questionary.Choice(title="Назад", value=0),
         ]
     ).ask()
 
     clear_console()
 
-    if choice in (1, 2):
+    if choice in (1, 2, 3):
         active_account = choice
         current_name, _ = get_current_user()
         print(f"Вы переключились на аккаунт: {current_name}\n")
@@ -149,37 +180,59 @@ def main_menu():
 
 
 def add_chat():
-    current_nickname = get_account_name(active_account)
-    current_chats = account1_chats if active_account == 1 else account2_chats
+    current_nickname, current_chats = get_current_user()
+    users_map = get_all_users_map()
 
-    target_account = 2 if active_account == 1 else 1
-    target_nickname = get_account_name(target_account)
-    target_chats = account2_chats if active_account == 1 else account1_chats
-
-    entered_name = questionary.text("Введите никнейм пользователя для начала чата:").ask()
+    entered_text = questionary.text(
+        "Введите никнейм пользователя (или несколько через запятую для группы):"
+    ).ask()
     clear_console()
 
-    if not entered_name:
+    if not entered_text:
         return
 
-    entered_name = entered_name.strip()
+    # Разбиваем ввод по запятым и убираем лишние пробелы и дубликаты
+    entered_names = list(dict.fromkeys(
+        name.strip() for name in entered_text.split(",") if name.strip()
+    ))
 
-    if entered_name == target_nickname:
-        if entered_name not in current_chats:
-            current_chats.append(entered_name)
-            if current_nickname not in target_chats:
-                target_chats.append(current_nickname)
-            print(f"Чат с пользователем '{entered_name}' успешно добавлен!\n")
-        else:
-            print(f"Чат с пользователем '{entered_name}' уже существует.\n")
+    if not entered_names:
+        print("Ошибка: пустой ввод!\n")
+        return
+
+    # Проверяем, что все введенные пользователи существуют и среди них нет самого себя
+    for name in entered_names:
+        if name not in users_map:
+            print(f"Ошибка: пользователь '{name}' не найден!\n")
+            return
+        if name == current_nickname:
+            print("Ошибка: нельзя добавить самого себя!\n")
+            return
+
+    # Формируем единый отсортированный список участников чата
+    participants = sorted([current_nickname] + entered_names)
+
+    if participants in current_chats:
+        print("Такой чат уже существует!\n")
+        return
+
+    # Добавляем чат каждому из участников (если введено >= 2 собеседников, это групповой чат)
+    for member_name in participants:
+        member_acc_num = users_map[member_name]
+        member_chats = get_chats_by_account(member_acc_num)
+        if participants not in member_chats:
+            member_chats.append(participants)
+
+    if len(entered_names) >= 2:
+        print(f"Групповой чат с {', '.join(entered_names)} успешно создан!\n")
     else:
-        print("Ошибка: неправильный никнейм!\n")
+        print(f"Чат с пользователем '{entered_names[0]}' успешно добавлен!\n")
 
 
-def chat(username):
-    """Окно диалога с выбранным пользователем."""
+def chat(participants):
+    """Окно личного или группового диалога."""
     current_user, _ = get_current_user()
-    render_chat_screen(current_user, username)
+    render_chat_screen(current_user, participants)
 
     while True:
         message = input("> ").strip()
@@ -188,17 +241,17 @@ def chat(username):
             clear_console()
             break
         elif not message.startswith("/") and message != "":
-            save_message(current_user, username, current_user, message)
-            render_chat_screen(current_user, username)
+            save_message(participants, current_user, message)
+            render_chat_screen(current_user, participants)
 
 
 def chats_menu():
     while True:
-        _, current_chats = get_current_user()
+        current_user, current_chats = get_current_user()
 
         choices = [
-            questionary.Choice(title=username, value=index)
-            for index, username in enumerate(current_chats, start=1)
+            questionary.Choice(title=format_chat_title(participants, current_user), value=index)
+            for index, participants in enumerate(current_chats, start=1)
         ]
         choices.append(questionary.Choice(title="+ Добавить чат", value=-1))
         choices.append(questionary.Choice(title="Назад", value=0))
@@ -217,8 +270,8 @@ def chats_menu():
         elif choice == -1:
             add_chat()
         else:
-            selected_username = current_chats[choice - 1]
-            chat(selected_username)
+            selected_participants = current_chats[choice - 1]
+            chat(selected_participants)
 
 
 def main():
