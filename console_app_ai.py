@@ -29,8 +29,9 @@ DEFAULT_USER_DATA = {
 # Активный аккаунт: "1", "2", "3" и т.д.
 active_account = "1"
 
-# ANSI-цвета для выделения сообщений о подарках в консоли
-COLOR_GIFT = "\033[93m"   # Ярко-желтый / золотой
+# ANSI-цвета для выделения сообщений в консоли
+COLOR_GIFT = "\033[93m"   # Ярко-желтый / золотой для подарков
+COLOR_PIN = "\033[96m"    # Ярко-голубой (Cyan) для закрепленных сообщений
 COLOR_RESET = "\033[0m"
 
 
@@ -136,14 +137,15 @@ def load_chat_history(participants):
         return []
 
 
-def save_message(participants, sender, text, msg_type="text"):
+def save_message(participants, sender, text, msg_type="text", pinned=False):
     """Добавляет новое сообщение в JSON-файл переписки."""
     filepath = get_chat_filepath(participants)
     history = load_chat_history(participants)
     history.append({
         "type": msg_type,
         "sender": sender,
-        "text": text
+        "text": text,
+        "pinned": pinned
     })
     with open(filepath, "w", encoding="utf-8") as file:
         json.dump(history, file, ensure_ascii=False, indent=4)
@@ -180,7 +182,7 @@ def update_history_sender(filepath, old_nick, new_nick):
 
 
 def render_chat_screen(current_user, participants):
-    """Очищает консоль и отрисовывает шапку чата + историю."""
+    """Очищает консоль и отрисовывает шапку чата, закреп и историю."""
     clear_console()
     title = format_chat_title(participants, current_user)
     balance = get_current_balance()
@@ -188,17 +190,33 @@ def render_chat_screen(current_user, participants):
 
     print(f"--- {title} | Баланс: {balance} ---")
     if is_group:
-        print("Команды: /exit (выход), /gift [ник], [сумма] (подарок)\n")
+        print("Команды: /exit, /gift [ник], [сумма], /pin [сообщение]")
     else:
-        print("Команды: /exit (выход), /gift [сумма] (подарок)\n")
+        print("Команды: /exit, /gift [сумма], /pin [сообщение]")
 
     history = load_chat_history(participants)
+
+    # Отображаем последнее закрепленное сообщение вверху под шапкой
+    pinned_msgs = [m for m in history if m.get("pinned")]
+    if pinned_msgs:
+        latest_pin = pinned_msgs[-1]
+        print(
+            f"{COLOR_PIN}📌 Закреп: {latest_pin['sender']}: "
+            f"{latest_pin['text']}{COLOR_RESET}"
+        )
+    print()
+
     if not history:
         print("Сообщений пока нет. Напишите первым!\n")
     else:
         for msg in history:
             if msg.get("type") == "gift":
                 print(f"{COLOR_GIFT}{msg['text']}{COLOR_RESET}")
+            elif msg.get("pinned"):
+                print(
+                    f"{COLOR_PIN}📌 {msg['sender']}: "
+                    f"{msg['text']}{COLOR_RESET}"
+                )
             else:
                 print(f"{msg['sender']}: {msg['text']}")
         print()
@@ -474,7 +492,6 @@ def handle_gift_command(message, current_user, participants):
     - в личном чате: /gift [кол-во валюты] (например: /gift 1000)
     - в групповом чате: /gift [ник], [кол-во] (например: /gift Mayuri Shiina, 1000)
     """
-    # Убираем префикс "/gift" и пробелы по краям
     args = message[len("/gift"):].strip()
     is_group = len(participants) > 2
 
@@ -488,7 +505,6 @@ def handle_gift_command(message, current_user, participants):
         if not recipient_nick or not amount_str:
             return "Формат для группы: /gift [ник получателя], [кол-во валюты]"
     else:
-        # В личном чате (2 участника) получатель определяется автоматически
         others = [u for u in participants if u != current_user]
         if not others:
             return "Ошибка: собеседник не найден."
@@ -522,7 +538,6 @@ def handle_gift_command(message, current_user, participants):
     if sender_balance < amount:
         return f"Недостаточно валюты! Ваш баланс: {sender_balance}."
 
-    # Списываем 100% у отправителя и начисляем 90% получателю
     received_amount = int(amount * 0.9)
     data[sender_id]["balance"] = sender_balance - amount
     data[recipient_id]["balance"] = (
@@ -535,6 +550,67 @@ def handle_gift_command(message, current_user, participants):
         f"{recipient_nick} подарок ценой в {amount} ед. валюты! ★"
     )
     save_message(participants, current_user, gift_text, msg_type="gift")
+    return None
+
+
+def handle_pin_command(message, current_user, participants):
+    """
+    Обрабатывает команду /pin:
+    - /pin [текст]: отправляет и сразу закрепляет новое сообщение.
+    - /pin (без текста): открывает выбор среди своих сообщений в этом чате для закрепления.
+    """
+    pin_text = message[len("/pin"):].strip()
+    filepath = get_chat_filepath(participants)
+    history = load_chat_history(participants)
+
+    if pin_text:
+        for msg in history:
+            if msg.get("pinned"):
+                msg["pinned"] = False
+        history.append({
+            "type": "text",
+            "sender": current_user,
+            "text": pin_text,
+            "pinned": True
+        })
+        with open(filepath, "w", encoding="utf-8") as file:
+            json.dump(history, file, ensure_ascii=False, indent=4)
+        return None
+
+    # Собираем все обычные сообщения текущего пользователя в этом чате
+    user_messages = [
+        (idx, msg) for idx, msg in enumerate(history)
+        if msg.get("type") == "text" and (
+            msg.get("sender") == current_user
+            or msg.get("sender", "").startswith(f"{current_user} (")
+        )
+    ]
+
+    if not user_messages:
+        return "У вас нет сообщений в этом чате. Напишите: /pin [текст сообщения]"
+
+    choices = [
+        questionary.Choice(
+            title=f"{'📌 ' if msg.get('pinned') else ''}{msg['text']}",
+            value=idx
+        )
+        for idx, msg in reversed(user_messages)
+    ]
+    choices.append(questionary.Choice(title="Отмена", value=None))
+
+    selected_idx = questionary.select(
+        "Выберите свое сообщение для закрепления:",
+        choices=choices
+    ).ask()
+
+    if selected_idx is None:
+        return None
+
+    for idx, msg in enumerate(history):
+        msg["pinned"] = (idx == selected_idx)
+
+    with open(filepath, "w", encoding="utf-8") as file:
+        json.dump(history, file, ensure_ascii=False, indent=4)
     return None
 
 
@@ -551,6 +627,11 @@ def chat(participants):
             break
         elif message == "/gift" or message.startswith("/gift "):
             error = handle_gift_command(message, current_user, participants)
+            render_chat_screen(current_user, participants)
+            if error:
+                print(f"{error}\n")
+        elif message == "/pin" or message.startswith("/pin "):
+            error = handle_pin_command(message, current_user, participants)
             render_chat_screen(current_user, participants)
             if error:
                 print(f"{error}\n")
