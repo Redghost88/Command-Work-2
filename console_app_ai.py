@@ -53,7 +53,6 @@ def load_user_data():
         with open(USER_DATA_FILE, "r", encoding="utf-8") as file:
             data = json.load(file)
             if isinstance(data, dict) and data:
-                # Гарантируем наличие поля balance у старых записей
                 updated = False
                 for acc_info in data.values():
                     if "balance" not in acc_info:
@@ -185,8 +184,13 @@ def render_chat_screen(current_user, participants):
     clear_console()
     title = format_chat_title(participants, current_user)
     balance = get_current_balance()
+    is_group = len(participants) > 2
+
     print(f"--- {title} | Баланс: {balance} ---")
-    print("Команды: /exit (выход), /gift [ник] [сумма] (подарок)\n")
+    if is_group:
+        print("Команды: /exit (выход), /gift [ник], [сумма] (подарок)\n")
+    else:
+        print("Команды: /exit (выход), /gift [сумма] (подарок)\n")
 
     history = load_chat_history(participants)
     if not history:
@@ -465,13 +469,34 @@ def add_chat():
 
 
 def handle_gift_command(message, current_user, participants):
-    """Обрабатывает команду /gift [ник получателя] [кол-во валюты]."""
-    parts = message.split()
-    if len(parts) != 3:
-        return "Формат команды: /gift [ник получателя] [кол-во валюты]"
+    """
+    Обрабатывает команду /gift:
+    - в личном чате: /gift [кол-во валюты] (например: /gift 1000)
+    - в групповом чате: /gift [ник], [кол-во] (например: /gift Mayuri Shiina, 1000)
+    """
+    # Убираем префикс "/gift" и пробелы по краям
+    args = message[len("/gift"):].strip()
+    is_group = len(participants) > 2
 
-    recipient_nick = parts[1]
-    amount_str = parts[2]
+    if is_group:
+        if "," not in args:
+            return "Формат для группы: /gift [ник получателя], [кол-во валюты]"
+        nick_part, amount_str = args.split(",", 1)
+        recipient_nick = nick_part.strip()
+        amount_str = amount_str.strip()
+
+        if not recipient_nick or not amount_str:
+            return "Формат для группы: /gift [ник получателя], [кол-во валюты]"
+    else:
+        # В личном чате (2 участника) получатель определяется автоматически
+        others = [u for u in participants if u != current_user]
+        if not others:
+            return "Ошибка: собеседник не найден."
+        recipient_nick = others[0]
+        amount_str = args
+
+        if not amount_str:
+            return "Формат для личного чата: /gift [кол-во валюты]"
 
     if not amount_str.isdigit() or int(amount_str) <= 0:
         return "Ошибка: сумма подарка должна быть целым положительным числом."
@@ -524,7 +549,7 @@ def chat(participants):
         if message == "/exit":
             clear_console()
             break
-        elif message.startswith("/gift"):
+        elif message == "/gift" or message.startswith("/gift "):
             error = handle_gift_command(message, current_user, participants)
             render_chat_screen(current_user, participants)
             if error:
