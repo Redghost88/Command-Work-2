@@ -11,20 +11,27 @@ HISTORY_DIR = os.path.join(DATA_DIR, "chats_history")
 DEFAULT_USER_DATA = {
     "1": {
         "nickname": "admin",
+        "balance": 0,
         "chats": []
     },
     "2": {
         "nickname": "test_user",
+        "balance": 0,
         "chats": []
     },
     "3": {
         "nickname": "test_user2",
+        "balance": 0,
         "chats": []
     }
 }
 
 # Активный аккаунт: "1", "2", "3" и т.д.
 active_account = "1"
+
+# ANSI-цвета для выделения сообщений о подарках в консоли
+COLOR_GIFT = "\033[93m"   # Ярко-желтый / золотой
+COLOR_RESET = "\033[0m"
 
 
 def clear_console():
@@ -46,6 +53,14 @@ def load_user_data():
         with open(USER_DATA_FILE, "r", encoding="utf-8") as file:
             data = json.load(file)
             if isinstance(data, dict) and data:
+                # Гарантируем наличие поля balance у старых записей
+                updated = False
+                for acc_info in data.values():
+                    if "balance" not in acc_info:
+                        acc_info["balance"] = 0
+                        updated = True
+                if updated:
+                    save_user_data(data)
                 return data
     except (json.JSONDecodeError, IOError):
         pass
@@ -87,6 +102,13 @@ def get_current_user():
     return nickname, chats
 
 
+def get_current_balance():
+    """Возвращает текущий баланс активного пользователя."""
+    data = load_user_data()
+    acc_info = data.get(str(active_account), {})
+    return acc_info.get("balance", 0)
+
+
 def format_chat_title(participants, current_user):
     """Формирует название чата для отображения в меню."""
     others = [user for user in participants if user != current_user]
@@ -115,11 +137,12 @@ def load_chat_history(participants):
         return []
 
 
-def save_message(participants, sender, text):
+def save_message(participants, sender, text, msg_type="text"):
     """Добавляет новое сообщение в JSON-файл переписки."""
     filepath = get_chat_filepath(participants)
     history = load_chat_history(participants)
     history.append({
+        "type": msg_type,
         "sender": sender,
         "text": text
     })
@@ -141,6 +164,8 @@ def update_history_sender(filepath, old_nick, new_nick):
     prefix = f"{old_nick} ("
 
     for msg in history:
+        if msg.get("type") == "gift":
+            continue
         sender = msg.get("sender", "")
         if sender == old_nick:
             msg["sender"] = f"{new_nick} ({old_nick})"
@@ -159,15 +184,50 @@ def render_chat_screen(current_user, participants):
     """Очищает консоль и отрисовывает шапку чата + историю."""
     clear_console()
     title = format_chat_title(participants, current_user)
-    print(f"--- {title} (/exit для выхода) ---\n")
+    balance = get_current_balance()
+    print(f"--- {title} | Баланс: {balance} ---")
+    print("Команды: /exit (выход), /gift [ник] [сумма] (подарок)\n")
 
     history = load_chat_history(participants)
     if not history:
         print("Сообщений пока нет. Напишите первым!\n")
     else:
         for msg in history:
-            print(f"{msg['sender']}: {msg['text']}")
+            if msg.get("type") == "gift":
+                print(f"{COLOR_GIFT}{msg['text']}{COLOR_RESET}")
+            else:
+                print(f"{msg['sender']}: {msg['text']}")
         print()
+
+
+def shop_menu():
+    """Меню магазина для пополнения баланса текущего пользователя."""
+    while True:
+        nickname, _ = get_current_user()
+        balance = get_current_balance()
+
+        choice = questionary.select(
+            f"Магазин | Аккаунт: {nickname} | Баланс: {balance}",
+            choices=[
+                questionary.Choice(title="+100", value=100),
+                questionary.Choice(title="+1000", value=1000),
+                questionary.Choice(title="+5000", value=5000),
+                questionary.Choice(title="+10,000", value=10000),
+                questionary.Choice(title="Назад", value=0),
+            ]
+        ).ask()
+
+        clear_console()
+
+        if choice == 0 or choice is None:
+            break
+        elif choice in (100, 1000, 5000, 10000):
+            data = load_user_data()
+            acc_key = str(active_account)
+            current_bal = data[acc_key].get("balance", 0)
+            data[acc_key]["balance"] = current_bal + choice
+            save_user_data(data)
+            print(f"На ваш счет зачислено +{choice} ед. валюты!\n")
 
 
 def add_account():
@@ -194,12 +254,12 @@ def add_account():
         print("Ошибка: нельзя использовать запятую или '/'.\n")
         return
 
-    # Генерируем следующий свободный числовой ID (в виде строки)
     existing_ids = [int(k) for k in data.keys() if k.isdigit()]
     next_id = str(max(existing_ids, default=0) + 1)
 
     data[next_id] = {
         "nickname": new_nickname,
+        "balance": 0,
         "chats": []
     }
     save_user_data(data)
@@ -237,10 +297,8 @@ def change_nickname():
         print("Ошибка: нельзя использовать запятую или '/'.\n")
         return
 
-    # 1. Обновляем никнейм текущего аккаунта
     data[acc_key]["nickname"] = new_nickname
 
-    # 2. Обновляем никнейм в списках чатов всех аккаунтов и переименовываем файлы
     processed_files = set()
 
     for user_id, user_info in data.items():
@@ -262,10 +320,8 @@ def change_nickname():
                     update_history_sender(new_path, old_nickname, new_nickname)
                     processed_files.add(new_path)
 
-    # Сохраняем обновленные данные пользователей в data/user_data.json
     save_user_data(data)
 
-    # 3. Проверяем остальные JSON-файлы в data/chats_history
     if os.path.exists(HISTORY_DIR):
         for fname in os.listdir(HISTORY_DIR):
             if fname.endswith(".json"):
@@ -333,11 +389,13 @@ def settings_menu():
 def main_menu():
     while True:
         nickname, _ = get_current_user()
+        balance = get_current_balance()
 
         choice = questionary.select(
-            f"Аккаунт: {nickname}",
+            f"Аккаунт: {nickname} | Баланс: {balance}",
             choices=[
                 questionary.Choice(title="Чаты", value=1),
+                questionary.Choice(title="Магазин", value=2),
                 questionary.Choice(title="Настройки", value=3),
                 questionary.Choice(title="Выход", value=0),
             ]
@@ -347,6 +405,8 @@ def main_menu():
 
         if choice == 1:
             chats_menu()
+        elif choice == 2:
+            shop_menu()
         elif choice == 3:
             settings_menu()
         elif choice == 0 or choice is None:
@@ -404,6 +464,55 @@ def add_chat():
         print(f"Чат с '{entered_names[0]}' добавлен!\n")
 
 
+def handle_gift_command(message, current_user, participants):
+    """Обрабатывает команду /gift [ник получателя] [кол-во валюты]."""
+    parts = message.split()
+    if len(parts) != 3:
+        return "Формат команды: /gift [ник получателя] [кол-во валюты]"
+
+    recipient_nick = parts[1]
+    amount_str = parts[2]
+
+    if not amount_str.isdigit() or int(amount_str) <= 0:
+        return "Ошибка: сумма подарка должна быть целым положительным числом."
+
+    amount = int(amount_str)
+
+    if recipient_nick == current_user:
+        return "Ошибка: нельзя отправить подарок самому себе."
+
+    if recipient_nick not in participants:
+        return f"Ошибка: пользователь '{recipient_nick}' не состоит в этом чате."
+
+    data = load_user_data()
+    users_map = get_all_users_map()
+
+    if recipient_nick not in users_map:
+        return f"Ошибка: пользователь '{recipient_nick}' не найден."
+
+    sender_id = str(active_account)
+    recipient_id = users_map[recipient_nick]
+    sender_balance = data[sender_id].get("balance", 0)
+
+    if sender_balance < amount:
+        return f"Недостаточно валюты! Ваш баланс: {sender_balance}."
+
+    # Списываем 100% у отправителя и начисляем 90% получателю
+    received_amount = int(amount * 0.9)
+    data[sender_id]["balance"] = sender_balance - amount
+    data[recipient_id]["balance"] = (
+        data[recipient_id].get("balance", 0) + received_amount
+    )
+    save_user_data(data)
+
+    gift_text = (
+        f"★ Пользователь {current_user} подарил пользователю "
+        f"{recipient_nick} подарок ценой в {amount} ед. валюты! ★"
+    )
+    save_message(participants, current_user, gift_text, msg_type="gift")
+    return None
+
+
 def chat(participants):
     """Окно личного или группового диалога."""
     current_user, _ = get_current_user()
@@ -415,8 +524,13 @@ def chat(participants):
         if message == "/exit":
             clear_console()
             break
+        elif message.startswith("/gift"):
+            error = handle_gift_command(message, current_user, participants)
+            render_chat_screen(current_user, participants)
+            if error:
+                print(f"{error}\n")
         elif not message.startswith("/") and message != "":
-            save_message(participants, current_user, message)
+            save_message(participants, current_user, message, msg_type="text")
             render_chat_screen(current_user, participants)
 
 
@@ -453,6 +567,9 @@ def chats_menu():
 
 
 def main():
+    # Включаем поддержку ANSI-цветов в консоли Windows
+    if os.name == 'nt':
+        os.system('')
     init_storage()
     main_menu()
 
